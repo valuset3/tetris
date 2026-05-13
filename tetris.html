@@ -160,6 +160,30 @@
       color: #fff;
       text-shadow: 0 0 30px rgba(255,255,255,0.4);
     }
+
+    #vol-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 2px;
+    }
+    #vol-slider {
+      flex: 1;
+      accent-color: #e94560;
+      cursor: pointer;
+      height: 4px;
+    }
+    #mute-btn {
+      background: none;
+      border: none;
+      color: #aaa;
+      font-size: 15px;
+      cursor: pointer;
+      padding: 0;
+      line-height: 1;
+      flex-shrink: 0;
+    }
+    #mute-btn:hover { color: #eee; }
   </style>
 </head>
 <body>
@@ -192,6 +216,13 @@
       <span>↓</span> 落下<br>
       <span>Space</span> 即落下<br>
       <span>P</span> ポーズ
+    </div>
+    <div class="panel">
+      <h3>音量</h3>
+      <div id="vol-row">
+        <button id="mute-btn">🔊</button>
+        <input type="range" id="vol-slider" min="0" max="100" value="60">
+      </div>
     </div>
   </div>
 
@@ -433,6 +464,7 @@ function startGame() {
   overlay.style.display = 'none';
   cancelAnimationFrame(animId);
   animId = requestAnimationFrame(gameLoop);
+  stopBGM(); startBGM();
 }
 
 function endGame() {
@@ -444,6 +476,7 @@ function endGame() {
     <button id="start-btn">もう一度</button>`;
   overlay.style.display = 'flex';
   document.getElementById('start-btn').addEventListener('click', startGame);
+  stopBGM();
 }
 
 // ── Character system ──────────────────────────────────────────
@@ -721,6 +754,137 @@ function drawCharacter(time) {
   requestAnimationFrame(charLoop);
 })(0);
 
+// ── BGM ──────────────────────────────────────────────────────
+// C-Am-F-G のポップ進行（16分音符 × 16）
+const MELODY_FREQS = [
+  659.25, 783.99, 880.00, 783.99,  // E5 G5 A5 G5  (C)
+  659.25, 523.25, 587.33, 659.25,  // E5 C5 D5 E5  (Am)
+  783.99, 880.00,1046.50, 880.00,  // G5 A5 C6 A5  (F)
+  783.99, 659.25, 587.33, 523.25,  // G5 E5 D5 C5  (G→C)
+];
+const BASS_FREQS = [
+  130.81, 130.81,  // C3 (C chord)
+  110.00, 110.00,  // A2 (Am chord)
+  174.61, 174.61,  // F3 (F chord)
+  196.00, 196.00,  // G3 (G chord)
+];
+
+let bgmPlaying = false;
+let bgmMuted   = false;
+let bgmVolume  = 0.6;
+let bgmTempo   = 130;
+let bgmTargetTempo = 130;
+let bgmDanger  = 0;
+let bgmNoteIdx = 0;
+let bgmNextTime = 0;
+let bgmTimerId  = null;
+let bgmMasterGain = null;
+
+function getBGMDanger() {
+  if (!grid) return 0;
+  for (let r = 0; r < ROWS; r++) {
+    if (grid[r].some(v => v)) return r < 8 ? Math.min((8 - r) / 8, 1) : 0;
+  }
+  return 0;
+}
+
+function bgmWaveType() {
+  if (bgmDanger > 0.65) return 'square';
+  if (bgmDanger > 0.35) return 'sawtooth';
+  return 'triangle';
+}
+
+function scheduleMelodyNote(freq, time, dur) {
+  const osc = audioCtx.createOscillator();
+  const g   = audioCtx.createGain();
+  osc.connect(g); g.connect(bgmMasterGain);
+  osc.type = bgmWaveType();
+  osc.frequency.value = freq;
+  g.gain.setValueAtTime(0, time);
+  g.gain.linearRampToValueAtTime(0.18 + bgmDanger * 0.07, time + 0.015);
+  g.gain.exponentialRampToValueAtTime(0.001, time + dur * 0.8);
+  osc.start(time); osc.stop(time + dur);
+}
+
+function scheduleBassNote(freq, time, dur) {
+  const osc = audioCtx.createOscillator();
+  const g   = audioCtx.createGain();
+  osc.connect(g); g.connect(bgmMasterGain);
+  osc.type = 'sine';
+  osc.frequency.value = freq;
+  g.gain.setValueAtTime(0, time);
+  g.gain.linearRampToValueAtTime(0.12, time + 0.02);
+  g.gain.exponentialRampToValueAtTime(0.001, time + dur * 0.75);
+  osc.start(time); osc.stop(time + dur);
+}
+
+function scheduleDangerPulse(time) {
+  if (bgmDanger < 0.15) return;
+  const osc = audioCtx.createOscillator();
+  const g   = audioCtx.createGain();
+  osc.connect(g); g.connect(bgmMasterGain);
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(100, time);
+  osc.frequency.exponentialRampToValueAtTime(38, time + 0.13);
+  g.gain.setValueAtTime(bgmDanger * 0.28, time);
+  g.gain.exponentialRampToValueAtTime(0.001, time + 0.16);
+  osc.start(time); osc.stop(time + 0.16);
+}
+
+function bgmTick() {
+  if (!bgmPlaying) return;
+  bgmDanger = getBGMDanger();
+  bgmTargetTempo = 130 + bgmDanger * 90; // 130→220 BPM
+  bgmTempo += (bgmTargetTempo - bgmTempo) * 0.08; // なめらかに変化
+
+  const lookahead = 0.12;
+  while (bgmNextTime < audioCtx.currentTime + lookahead) {
+    const eighth = 60 / bgmTempo / 2;
+    const idx    = bgmNoteIdx % MELODY_FREQS.length;
+
+    scheduleMelodyNote(MELODY_FREQS[idx], bgmNextTime, eighth);
+
+    if (bgmNoteIdx % 2 === 0) {
+      const bi = Math.floor(bgmNoteIdx / 2) % BASS_FREQS.length;
+      scheduleBassNote(BASS_FREQS[bi], bgmNextTime, eighth * 2);
+    }
+    if (bgmNoteIdx % 4 === 0) scheduleDangerPulse(bgmNextTime);
+
+    bgmNextTime += eighth;
+    bgmNoteIdx++;
+  }
+}
+
+function startBGM() {
+  if (bgmPlaying) return;
+  if (!bgmMasterGain) {
+    bgmMasterGain = audioCtx.createGain();
+    bgmMasterGain.connect(audioCtx.destination);
+  }
+  bgmMasterGain.gain.cancelScheduledValues(audioCtx.currentTime);
+  bgmMasterGain.gain.setValueAtTime(bgmMuted ? 0 : bgmVolume, audioCtx.currentTime);
+  bgmPlaying  = true;
+  bgmNoteIdx  = 0;
+  bgmNextTime = audioCtx.currentTime + 0.1;
+  bgmTempo    = 130;
+  bgmTimerId  = setInterval(bgmTick, 25);
+}
+
+function stopBGM() {
+  bgmPlaying = false;
+  if (bgmTimerId) { clearInterval(bgmTimerId); bgmTimerId = null; }
+}
+
+function fadeBGM(out) {
+  if (!bgmMasterGain) return;
+  bgmMasterGain.gain.cancelScheduledValues(audioCtx.currentTime);
+  bgmMasterGain.gain.setValueAtTime(bgmMasterGain.gain.value, audioCtx.currentTime);
+  bgmMasterGain.gain.linearRampToValueAtTime(
+    out ? 0 : (bgmMuted ? 0 : bgmVolume),
+    audioCtx.currentTime + 0.3
+  );
+}
+
 // ── Controls ──────────────────────────────────────────────────
 document.addEventListener('keydown', e => {
   if (gameOver) return;
@@ -733,12 +897,30 @@ document.addEventListener('keydown', e => {
     case 'KeyP':
       paused = !paused;
       document.getElementById('pause-overlay').style.display = paused ? 'flex' : 'none';
+      fadeBGM(paused);
       if (!paused) { lastTime = performance.now(); animId = requestAnimationFrame(gameLoop); }
       break;
   }
 });
 
 startBtn.addEventListener('click', startGame);
+
+document.getElementById('vol-slider').addEventListener('input', e => {
+  bgmVolume = e.target.value / 100;
+  if (bgmMasterGain && !bgmMuted) {
+    bgmMasterGain.gain.cancelScheduledValues(audioCtx.currentTime);
+    bgmMasterGain.gain.setValueAtTime(bgmVolume, audioCtx.currentTime);
+  }
+});
+
+document.getElementById('mute-btn').addEventListener('click', () => {
+  bgmMuted = !bgmMuted;
+  document.getElementById('mute-btn').textContent = bgmMuted ? '🔇' : '🔊';
+  if (bgmMasterGain) {
+    bgmMasterGain.gain.cancelScheduledValues(audioCtx.currentTime);
+    bgmMasterGain.gain.setValueAtTime(bgmMuted ? 0 : bgmVolume, audioCtx.currentTime);
+  }
+});
 
 // ── Responsive scaling ────────────────────────────────────────
 let naturalW = 0, naturalH = 0;
