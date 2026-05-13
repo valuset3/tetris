@@ -2,6 +2,7 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>テトリス</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -186,9 +187,71 @@
       flex-shrink: 0;
     }
     #mute-btn:hover { color: #eee; }
+
+    /* ── Mobile header ── */
+    #mobile-header {
+      display: none;
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      height: 44px;
+      background: #16213e;
+      border-bottom: 1px solid #444;
+      z-index: 10;
+      align-items: center;
+      justify-content: space-around;
+      padding: 0 16px;
+      font-family: 'Courier New', monospace;
+    }
+    .m-item { display: flex; flex-direction: column; align-items: center; gap: 1px; }
+    .m-label { font-size: 9px; color: #888; text-transform: uppercase; letter-spacing: 1px; }
+    .m-val { font-size: 20px; font-weight: bold; color: #e94560; }
+
+    /* ── Touch controls ── */
+    #touch-controls {
+      display: none;
+      position: fixed;
+      bottom: 0; left: 0; right: 0;
+      height: 120px;
+      background: #16213e;
+      border-top: 1px solid #444;
+      z-index: 10;
+      flex-direction: column;
+      padding: 8px 10px 10px;
+      gap: 8px;
+    }
+    .touch-row { display: flex; gap: 8px; flex: 1; }
+    .touch-btn {
+      flex: 1;
+      background: #252545;
+      border: 1px solid #555;
+      border-radius: 10px;
+      color: #eee;
+      font-size: 26px;
+      cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      touch-action: manipulation;
+    }
+    .touch-btn:active { background: #3a3a6e; border-color: #e94560; }
+
+    @media (max-width: 680px) {
+      #mobile-header { display: flex; }
+      #touch-controls { display: flex; }
+      #left-sidebar, #right-sidebar { display: none !important; }
+      body { overflow: hidden; }
+    }
   </style>
 </head>
 <body>
+
+<div id="mobile-header">
+  <div class="m-item"><span class="m-label">スコア</span><span class="m-val" id="m-score">0</span></div>
+  <div class="m-item"><span class="m-label">レベル</span><span class="m-val" id="m-level">1</span></div>
+  <div class="m-item"><span class="m-label">ライン</span><span class="m-val" id="m-lines">0</span></div>
+</div>
 
 <div id="flash"></div>
 <div id="pause-overlay"><span>PAUSE</span></div>
@@ -241,9 +304,22 @@
   </div>
 </div>
 
+<div id="touch-controls">
+  <div class="touch-row">
+    <button class="touch-btn" id="btn-left">←</button>
+    <button class="touch-btn" id="btn-rotate">↻</button>
+    <button class="touch-btn" id="btn-right">→</button>
+  </div>
+  <div class="touch-row">
+    <button class="touch-btn" id="btn-down">↓</button>
+    <button class="touch-btn" id="btn-hard">⏬</button>
+    <button class="touch-btn" id="btn-pause">⏸</button>
+  </div>
+</div>
+
 <div id="overlay">
   <h2>TETRIS</h2>
-  <p>矢印キーで操作</p>
+  <p>矢印キー / タップで操作</p>
   <button id="start-btn">START</button>
 </div>
 
@@ -294,6 +370,9 @@ const stageNameEl   = document.getElementById('stage-name');
 const progressBarEl = document.getElementById('progress-bar');
 const nextScoreEl   = document.getElementById('next-score-text');
 const flashEl  = document.getElementById('flash');
+const mScoreEl = document.getElementById('m-score');
+const mLevelEl = document.getElementById('m-level');
+const mLinesEl = document.getElementById('m-lines');
 
 // ── Audio ─────────────────────────────────────────────────────
 const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -527,6 +606,9 @@ function lock() {
     scoreEl.textContent = score;
     levelEl.textContent = level;
     linesEl.textContent = lines;
+    mScoreEl.textContent = score;
+    mLevelEl.textContent = level;
+    mLinesEl.textContent = lines;
     updateCharacter();
 
     // 行フラッシュ
@@ -603,6 +685,7 @@ function startGame() {
   flashRowsData = []; scorePopups = []; particles = []; shakeAmount = 0;
   dropInterval = 1000; lastTime = 0; paused = false; gameOver = false;
   scoreEl.textContent = 0; levelEl.textContent = 1; linesEl.textContent = 0;
+  mScoreEl.textContent = 0; mLevelEl.textContent = 1; mLinesEl.textContent = 0;
   updateCharacterUI();
   nextPiece = randomPiece(); spawnPiece();
   overlay.style.display = 'none';
@@ -1076,31 +1159,105 @@ function applyScale() {
     naturalW = wrapper.offsetWidth;
     naturalH = wrapper.offsetHeight;
   }
-  const pad = 16;
-  const scale = Math.min(
-    (window.innerWidth  - pad) / naturalW,
-    (window.innerHeight - pad) / naturalH,
-    1
-  );
-  if (scale < 1) {
-    const tx = (window.innerWidth  - naturalW * scale) / 2;
-    const ty = (window.innerHeight - naturalH * scale) / 2;
+  const isMobile = window.innerWidth <= 680;
+  if (isMobile) {
+    const headerH = 44, controlsH = 120;
+    const availW = window.innerWidth;
+    const availH = window.innerHeight - headerH - controlsH;
+    const scale = Math.min(availW / naturalW, availH / naturalH);
+    const tx = (availW - naturalW * scale) / 2;
+    const ty = headerH + (availH - naturalH * scale) / 2;
     wrapper.style.position        = 'fixed';
     wrapper.style.top             = '0';
     wrapper.style.left            = '0';
     wrapper.style.transformOrigin = '0 0';
     wrapper.style.transform       = `translate(${tx}px, ${ty}px) scale(${scale})`;
   } else {
-    wrapper.style.position        = '';
-    wrapper.style.top             = '';
-    wrapper.style.left            = '';
-    wrapper.style.transformOrigin = '';
-    wrapper.style.transform       = '';
+    const pad = 16;
+    const scale = Math.min(
+      (window.innerWidth  - pad) / naturalW,
+      (window.innerHeight - pad) / naturalH,
+      1
+    );
+    if (scale < 1) {
+      const tx = (window.innerWidth  - naturalW * scale) / 2;
+      const ty = (window.innerHeight - naturalH * scale) / 2;
+      wrapper.style.position        = 'fixed';
+      wrapper.style.top             = '0';
+      wrapper.style.left            = '0';
+      wrapper.style.transformOrigin = '0 0';
+      wrapper.style.transform       = `translate(${tx}px, ${ty}px) scale(${scale})`;
+    } else {
+      wrapper.style.position        = '';
+      wrapper.style.top             = '';
+      wrapper.style.left            = '';
+      wrapper.style.transformOrigin = '';
+      wrapper.style.transform       = '';
+    }
   }
 }
 
-window.addEventListener('resize', applyScale);
+window.addEventListener('resize', () => { naturalW = 0; naturalH = 0; applyScale(); });
 requestAnimationFrame(applyScale);
+
+// ── Touch controls ────────────────────────────────────────────
+(function setupTouchControls() {
+  const timers = {};
+
+  function resumeAudio() {
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  }
+
+  function bindRepeat(id, fn) {
+    const el = document.getElementById(id);
+    el.addEventListener('touchstart', e => {
+      e.preventDefault();
+      resumeAudio();
+      if (!gameOver && !paused) { fn(); drawGrid(); }
+      timers[id] = setTimeout(() => {
+        timers[id + '_iv'] = setInterval(() => {
+          if (!gameOver && !paused) { fn(); drawGrid(); }
+        }, 80);
+      }, 160);
+    }, { passive: false });
+    const cancel = () => {
+      clearTimeout(timers[id]);
+      clearInterval(timers[id + '_iv']);
+    };
+    el.addEventListener('touchend', cancel);
+    el.addEventListener('touchcancel', cancel);
+  }
+
+  function bindOnce(id, fn) {
+    document.getElementById(id).addEventListener('touchstart', e => {
+      e.preventDefault();
+      resumeAudio();
+      if (!gameOver && !paused) { fn(); drawGrid(); }
+    }, { passive: false });
+  }
+
+  bindRepeat('btn-left',  moveLeft);
+  bindRepeat('btn-right', moveRight);
+  bindRepeat('btn-down',  drop);
+  bindOnce('btn-rotate', rotatePiece);
+
+  document.getElementById('btn-hard').addEventListener('touchstart', e => {
+    e.preventDefault();
+    resumeAudio();
+    if (!gameOver && !paused) hardDrop();
+  }, { passive: false });
+
+  document.getElementById('btn-pause').addEventListener('touchstart', e => {
+    e.preventDefault();
+    resumeAudio();
+    if (gameOver) return;
+    paused = !paused;
+    document.getElementById('pause-overlay').style.display = paused ? 'flex' : 'none';
+    playPauseSound();
+    fadeBGM(paused);
+    if (!paused) { lastTime = performance.now(); animId = requestAnimationFrame(gameLoop); }
+  }, { passive: false });
+})();
 </script>
 </body>
 </html>
